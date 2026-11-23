@@ -1,0 +1,76 @@
+name: Link PR to Jira Ticket
+
+on:
+  workflow_call:
+
+jobs:
+  link-pr-to-jira:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Add PR link to Jira ticket
+        env:
+          JIRA_URL: ${{ secrets.JIRA_URL }}
+          JIRA_EMAIL: ${{ secrets.JIRA_EMAIL }}
+          JIRA_TOKEN: ${{ secrets.JIRA_TOKEN }}
+        run: |
+          PR_TITLE="${{ github.event.pull_request.title }}"
+          PR_BRANCH="${{ github.head_ref }}"
+          PR_URL="${{ github.event.pull_request.html_url }}"
+          PR_NUMBER="${{ github.event.pull_request.number }}"
+          REPO="${{ github.repository }}"
+
+          TICKETS=$(echo "$PR_TITLE $PR_BRANCH" | grep -oE '[A-Z]+-[0-9]+' | sort -u)
+
+          if [ -z "$TICKETS" ]; then
+            echo "No Jira ticket ID found in PR title or branch name. Skipping."
+            exit 0
+          fi
+
+          for KEY in $TICKETS; do
+            echo "Adding PR link to Jira ticket: $KEY"
+
+            PAYLOAD=$(jq -n \
+              --arg url "$PR_URL" \
+              --arg title "PR #$PR_NUMBER: $PR_TITLE" \
+              --arg repo "$REPO" \
+              '{
+                "object": {
+                  "url": $url,
+                  "title": $title,
+                  "icon": {
+                    "url16x16": "https://github.com/favicon.ico",
+                    "title": "GitHub"
+                  },
+                  "status": {
+                    "resolved": false,
+                    "icon": {
+                      "url16x16": "https://github.com/favicon.ico",
+                      "title": "Open"
+                    }
+                  }
+                },
+                "application": {
+                  "type": "com.github",
+                  "name": $repo
+                },
+                "relationship": "mentioned in"
+              }')
+
+            HTTP_STATUS=$(curl -s -o /tmp/jira_response.json -w "%{http_code}" \
+              -u "$JIRA_EMAIL:$JIRA_TOKEN" \
+              -X POST \
+              -H "Content-Type: application/json" \
+              "$JIRA_URL/rest/api/3/issue/$KEY/remotelink" \
+              --data "$PAYLOAD")
+
+            echo "HTTP $HTTP_STATUS for $KEY"
+            cat /tmp/jira_response.json
+            echo ""
+
+            if [ "$HTTP_STATUS" -ge 200 ] && [ "$HTTP_STATUS" -lt 300 ]; then
+              echo "Successfully linked PR to $KEY"
+            else
+              echo "Failed to link PR to $KEY"
+              exit 1
+            fi
+          done
