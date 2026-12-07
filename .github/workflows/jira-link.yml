@@ -19,6 +19,12 @@ jobs:
           PR_NUMBER="${{ github.event.pull_request.number }}"
           REPO="${{ github.repository }}"
 
+          TARGET_BRANCH="${{ github.base_ref }}"
+          if [ "$TARGET_BRANCH" != "main" ]; then
+            echo "PR target is '$TARGET_BRANCH', not main. Skipping."
+            exit 0
+          fi
+
           TICKETS=$(echo "$PR_TITLE $PR_BRANCH" | grep -oE '[A-Z]+-[0-9]+' | sort -u)
 
           if [ -z "$TICKETS" ]; then
